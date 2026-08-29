@@ -1,145 +1,296 @@
 import React, { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { User, LogOut, Edit3, AlignLeft, Check, X, LogIn, Heart } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  User, Lock, Save, Eye, EyeOff, LogIn, CheckCircle, AlertCircle,
+} from 'lucide-react';
+import { useAuth } from '../context/useAuth';
 
-const BackgroundFoto = ({ url }) => (
-  <>
-    <div 
-      className="absolute inset-0 w-full h-full"
-      style={{
-        backgroundImage: `url('${url}')`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat',
-        opacity: '0.6', 
-      }}
-    />
-    {/* Overlay gradasi agar background menyatu */}
-    <div className="absolute inset-0 bg-linear-to-b from-black/20 via-black/40 to-black/80" />
-  </>
-);
+const USERNAME_RE = /^[a-zA-Z0-9_]+$/;
 
-export default function Profile() {
-  const navigate = useNavigate();
+function validate({ name, username, currentPassword, newPassword, confirmPassword }) {
+  const errors = {};
 
-  const [userProfile, setUserProfile] = useState(() => {
-    const saved = localStorage.getItem('userProfile');
-    return saved ? JSON.parse(saved) : null;
-  });
+  if (!name.trim()) {
+    errors.name = 'Nama wajib diisi';
+  } else if (name.trim().length < 2) {
+    errors.name = 'Nama minimal 2 karakter';
+  }
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [tempName, setTempName] = useState(userProfile?.name || "");
-  const [tempBio, setTempBio] = useState(userProfile?.bio || "Love cooking and exploring new flavors.");
+  if (!username.trim()) {
+    errors.username = 'Username wajib diisi';
+  } else if (username.trim().length < 3) {
+    errors.username = 'Username minimal 3 karakter';
+  } else if (!USERNAME_RE.test(username.trim())) {
+    errors.username = 'Username cuma boleh huruf, angka, dan underscore';
+  }
 
-  const handleSaveProfile = () => {
-    if (!tempName.trim()) return alert("Nama jangan kosong dong Mang!");
-    const updatedProfile = { ...userProfile, name: tempName, bio: tempBio };
-    localStorage.setItem('userProfile', JSON.stringify(updatedProfile));
-    setUserProfile(updatedProfile);
-    setIsEditing(false);
-  };
+  // Password baru hanya divalidasi kalau salah satu dari 3 field password diisi
+  const wantsPasswordChange = currentPassword || newPassword || confirmPassword;
+  if (wantsPasswordChange) {
+    if (!currentPassword) {
+      errors.currentPassword = 'Masukkan password saat ini';
+    }
+    if (!newPassword) {
+      errors.newPassword = 'Password baru wajib diisi';
+    } else if (newPassword.length < 4) {
+      errors.newPassword = 'Password baru minimal 4 karakter';
+    }
+    if (!confirmPassword) {
+      errors.confirmPassword = 'Konfirmasi password wajib diisi';
+    } else if (newPassword && confirmPassword !== newPassword) {
+      errors.confirmPassword = 'Konfirmasi tidak cocok dengan password baru';
+    }
+  }
 
-  // LOGIKA LOGOUT: Hapus data dan lempar ke Home
-  const handleLogout = () => {
-    localStorage.removeItem('userProfile');
-    localStorage.removeItem('isLoggedIn'); // Pastikan status login juga dihapus
-    setUserProfile(null); 
-    
-    // Navigasi ke halaman utama (Home)
-    navigate('/'); 
-    
-    // Refresh agar Navbar & State Global sinkron kembali
-    window.location.reload();
+  return errors;
+}
+
+const FieldError = ({ error }) =>
+  error ? (
+    <p className="flex items-center gap-1 text-xs text-red-500 mt-1.5">
+      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+      {error}
+    </p>
+  ) : null;
+
+const Profile = () => {
+  const { user, isLoggedIn, updateProfile } = useAuth();
+
+  // Nilai awal form diambil langsung dari user saat komponen pertama kali
+  // render (bukan lewat useEffect), biar gak ada state sync tambahan.
+  const [name, setName] = useState(() => user?.name || '');
+  const [username, setUsername] = useState(() => user?.username || '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [message, setMessage] = useState(null); // { type: 'success'|'error', text }
+  const [loading, setLoading] = useState(false);
+  const [touched, setTouched] = useState({});
+
+  if (!isLoggedIn) {
+    return (
+      <div className="max-w-md mx-auto text-center py-20">
+        <div className="inline-flex items-center justify-center w-16 h-16 bg-orange-50 rounded-2xl mb-4">
+          <Lock className="w-7 h-7 text-orange-400" />
+        </div>
+        <h2 className="text-xl font-semibold text-stone-800 mb-2">Khusus Member</h2>
+        <p className="text-stone-500 mb-6">Login untuk melihat dan mengedit profilmu.</p>
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-2 px-6 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-full transition-colors"
+        >
+          <LogIn className="w-4 h-4" /> Masuk Sekarang
+        </Link>
+      </div>
+    );
+  }
+
+  const errors = validate({ name, username, currentPassword, newPassword, confirmPassword });
+  const hasErrors = Object.keys(errors).length > 0;
+  const markTouched = (field) => setTouched((prev) => ({ ...prev, [field]: true }));
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setMessage(null);
+
+    // Tandai semua field udah "disentuh" biar semua error kelihatan kalau ada
+    setTouched({
+      name: true, username: true,
+      currentPassword: true, newPassword: true, confirmPassword: true,
+    });
+
+    if (hasErrors) {
+      setMessage({ type: 'error', text: 'Cek lagi isian yang masih merah ya' });
+      return;
+    }
+
+    setLoading(true);
+    const result = updateProfile({
+      name: name.trim(),
+      username: username.trim(),
+      currentPassword: currentPassword || undefined,
+      newPassword: newPassword || undefined,
+    });
+    setLoading(false);
+
+    if (result.success) {
+      setMessage({ type: 'success', text: result.message || 'Profil berhasil diperbarui' });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setTouched({});
+    } else {
+      setMessage({ type: 'error', text: result.message });
+    }
   };
 
   return (
-    <div className="relative min-h-screen text-white p-6 pt-40 pb-20 flex flex-col items-center justify-center overflow-hidden bg-black">
-      
-      {/* BACKGROUND FOTO */}
-      {!userProfile ? (
-        <BackgroundFoto url="https://images.unsplash.com/photo-1513104890138-7c749659a591?q=80&w=2070" />
-      ) : (
-        <BackgroundFoto url="https://images.unsplash.com/photo-1556910103-1c02745aae4d?q=80&w=2070" />
-      )}
-
-      {/* --- CARD TRANSPARAN (Glassmorphism) --- */}
-      <div className="relative z-10 w-full max-w-xl bg-white/5 border border-white/10 rounded-[3.5rem] p-10 md:p-16 shadow-[0_8px_32px_0_rgba(0,0,0,0.8)] backdrop-blur-xl transition-all duration-500">
-        
-        {!userProfile ? (
-          // TAMPILAN GUEST (BELUM LOGIN)
-          <div className="flex flex-col items-center text-center">
-            <div className="bg-emerald-500 text-black p-8 rounded-full mb-8 shadow-lg shadow-emerald-500/20">
-              <Heart size={48} fill="currentColor" />
-            </div>
-            <h2 className="text-4xl font-black italic uppercase mb-4 tracking-tighter">Waktunya Berkreasi!</h2>
-            <p className="text-white/60 font-medium mb-10 text-lg">Yuk, gabung jadi member dan jelajahi ribuan resep lezat!</p>
-            <Link to="/login" className="w-full bg-emerald-500 text-black font-black uppercase italic py-6 rounded-2xl flex items-center justify-center gap-3 text-lg hover:bg-emerald-400 transition-all">
-              <LogIn size={24} /> MASUK ATAU DAFTAR
-            </Link>
-          </div>
-        ) : (
-          // TAMPILAN PROFIL (SUDAH LOGIN)
-          <>
-            <div className="flex flex-col items-center mb-12">
-              <div className="w-28 h-28 bg-emerald-500 rounded-[2.5rem] flex items-center justify-center mb-6 shadow-lg rotate-3 hover:rotate-0 transition-transform duration-500">
-                <span className="text-black text-5xl font-black italic">{userProfile.name?.charAt(0).toUpperCase() || "U"}</span>
-              </div>
-              <h2 className="text-4xl font-black italic uppercase tracking-tighter">{userProfile.name}</h2>
-              <p className="text-emerald-500 font-black text-[10px] tracking-[0.4em] mt-2 opacity-50">PREMIUM MEMBER</p>
-            </div>
-
-            <div className="space-y-6 mb-12 text-left">
-              {/* Username Field */}
-              <div className="bg-white/5 border border-white/5 p-6 rounded-2xl flex items-center gap-5">
-                <User className="text-emerald-500" size={20} />
-                <div className="flex flex-col flex-1">
-                  <span className="text-[10px] font-black text-white/20 uppercase tracking-widest">Username</span>
-                  {isEditing ? (
-                    <input type="text" value={tempName} onChange={(e) => setTempName(e.target.value)} className="bg-transparent border-b border-emerald-500 text-lg font-bold text-white outline-none py-1" autoFocus />
-                  ) : (
-                    <span className="text-lg font-bold text-white/90">{userProfile.name}</span>
-                  )}
-                </div>
-              </div>
-
-              {/* Bio Field */}
-              <div className="bg-white/5 border border-white/5 p-6 rounded-2xl flex flex-col gap-3">
-                <div className="flex items-center gap-5">
-                  <AlignLeft className="text-emerald-500" size={20} />
-                  <span className="text-[10px] font-black text-white/20 uppercase tracking-widest">Bio</span>
-                </div>
-                {isEditing ? (
-                  <textarea value={tempBio} onChange={(e) => setTempBio(e.target.value)} className="w-full bg-black/40 border border-white/10 rounded-xl p-4 text-white text-sm outline-none h-24 resize-none" />
-                ) : (
-                  <p className="text-white/60 text-sm italic font-medium leading-relaxed">{userProfile.bio}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              {isEditing ? (
-                <div className="flex gap-3">
-                  <button onClick={handleSaveProfile} className="flex-1 bg-emerald-500 text-black font-black italic uppercase py-5 rounded-2xl flex items-center justify-center gap-3">
-                    <Check size={18} /> Save Changes
-                  </button>
-                  <button onClick={() => setIsEditing(false)} className="px-8 bg-white/10 text-white rounded-2xl"><X size={18} /></button>
-                </div>
-              ) : (
-                <button onClick={() => setIsEditing(true)} className="w-full bg-white text-black font-black italic uppercase py-5 rounded-2xl flex items-center justify-center gap-3 hover:bg-emerald-500 transition-all shadow-xl">
-                  <Edit3 size={18} /> Edit Profile
-                </button>
-              )}
-              
-              <button onClick={handleLogout} className="w-full group bg-transparent border border-white/5 hover:bg-red-500/10 hover:border-red-500/50 py-5 rounded-2xl flex items-center justify-center gap-3 transition-all">
-                <LogOut size={18} className="text-white/20 group-hover:text-red-500" />
-                <span className="text-white/20 group-hover:text-red-500 font-black italic uppercase text-[10px] tracking-widest">Logout Account</span>
-              </button>
-            </div>
-          </>
-        )}
+    <div className="max-w-lg mx-auto">
+      <div className="mb-8">
+        <h1 className="text-2xl sm:text-3xl font-bold text-stone-900 flex items-center gap-2">
+          <User className="w-7 h-7 text-orange-500" />
+          Profil Saya
+        </h1>
+        <p className="text-stone-500 mt-1 text-sm">Lihat dan edit data akunmu</p>
       </div>
 
-      <p className="mt-12 text-white/10 font-black text-[10px] tracking-[1em] uppercase z-10">RESEP Y&H ● 2025</p>
+      <div className="bg-white rounded-2xl border border-stone-100 shadow-sm p-6 sm:p-8">
+        {/* Avatar */}
+        <div className="flex items-center gap-4 mb-8 pb-6 border-b border-stone-100">
+          <div className="w-16 h-16 bg-gradient-to-br from-orange-400 to-red-500 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-md">
+            {user?.name?.[0]?.toUpperCase() || 'U'}
+          </div>
+          <div>
+            <p className="font-semibold text-stone-900 text-lg">{user?.name}</p>
+            <p className="text-sm text-stone-500">@{user?.username}</p>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          {/* Nama */}
+          <div>
+            <label className="block text-sm font-medium text-stone-700 mb-1.5">Nama</label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => markTouched('name')}
+              className={`w-full px-4 py-2.5 text-sm bg-stone-50 border rounded-xl focus:outline-none focus:ring-2 transition-all ${
+                touched.name && errors.name
+                  ? 'border-red-300 focus:ring-red-300/50 focus:border-red-400'
+                  : 'border-stone-200 focus:ring-orange-400/50 focus:border-orange-400'
+              }`}
+              placeholder="Nama lengkap"
+            />
+            {touched.name && <FieldError error={errors.name} />}
+          </div>
+
+          {/* Username */}
+          <div>
+            <label className="block text-sm font-medium text-stone-700 mb-1.5">Username</label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onBlur={() => markTouched('username')}
+              className={`w-full px-4 py-2.5 text-sm bg-stone-50 border rounded-xl focus:outline-none focus:ring-2 transition-all ${
+                touched.username && errors.username
+                  ? 'border-red-300 focus:ring-red-300/50 focus:border-red-400'
+                  : 'border-stone-200 focus:ring-orange-400/50 focus:border-orange-400'
+              }`}
+              placeholder="username"
+            />
+            {touched.username && <FieldError error={errors.username} />}
+          </div>
+
+          <div className="pt-2 border-t border-stone-100">
+            <p className="text-sm font-medium text-stone-700 mb-3">Ganti Password (opsional)</p>
+
+            {/* Password saat ini */}
+            <div className="mb-4">
+              <label className="block text-xs text-stone-500 mb-1.5">Password saat ini</label>
+              <div className="relative">
+                <input
+                  type={showCurrent ? 'text' : 'password'}
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  onBlur={() => markTouched('currentPassword')}
+                  className={`w-full px-4 py-2.5 text-sm bg-stone-50 border rounded-xl focus:outline-none focus:ring-2 transition-all pr-10 ${
+                    touched.currentPassword && errors.currentPassword
+                      ? 'border-red-300 focus:ring-red-300/50 focus:border-red-400'
+                      : 'border-stone-200 focus:ring-orange-400/50 focus:border-orange-400'
+                  }`}
+                  placeholder="Kosongkan jika tidak ganti"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCurrent(!showCurrent)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                >
+                  {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {touched.currentPassword && <FieldError error={errors.currentPassword} />}
+            </div>
+
+            {/* Password baru */}
+            <div className="mb-4">
+              <label className="block text-xs text-stone-500 mb-1.5">Password baru</label>
+              <div className="relative">
+                <input
+                  type={showNew ? 'text' : 'password'}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  onBlur={() => markTouched('newPassword')}
+                  className={`w-full px-4 py-2.5 text-sm bg-stone-50 border rounded-xl focus:outline-none focus:ring-2 transition-all pr-10 ${
+                    touched.newPassword && errors.newPassword
+                      ? 'border-red-300 focus:ring-red-300/50 focus:border-red-400'
+                      : 'border-stone-200 focus:ring-orange-400/50 focus:border-orange-400'
+                  }`}
+                  placeholder="Minimal 4 karakter"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNew(!showNew)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                >
+                  {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {touched.newPassword && <FieldError error={errors.newPassword} />}
+            </div>
+
+            {/* Konfirmasi */}
+            <div>
+              <label className="block text-xs text-stone-500 mb-1.5">Konfirmasi password baru</label>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                onBlur={() => markTouched('confirmPassword')}
+                className={`w-full px-4 py-2.5 text-sm bg-stone-50 border rounded-xl focus:outline-none focus:ring-2 transition-all ${
+                  touched.confirmPassword && errors.confirmPassword
+                    ? 'border-red-300 focus:ring-red-300/50 focus:border-red-400'
+                    : 'border-stone-200 focus:ring-orange-400/50 focus:border-orange-400'
+                }`}
+                placeholder="Ulangi password baru"
+              />
+              {touched.confirmPassword && <FieldError error={errors.confirmPassword} />}
+            </div>
+          </div>
+
+          {/* Message */}
+          {message && (
+            <div
+              className={`flex items-center gap-2 px-4 py-3 rounded-xl text-sm ${
+                message.type === 'success'
+                  ? 'bg-green-50 text-green-700'
+                  : 'bg-red-50 text-red-600'
+              }`}
+            >
+              {message.type === 'success' ? (
+                <CheckCircle className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              {message.text}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white font-medium rounded-xl transition-colors"
+          >
+            <Save className="w-4 h-4" />
+            {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
+          </button>
+        </form>
+      </div>
     </div>
   );
-}
+};
+
+export default Profile;

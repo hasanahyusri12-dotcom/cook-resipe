@@ -1,48 +1,33 @@
+// src/App.jsx
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { RecipeProvider } from './Context/RecipeContext'; 
-import Navbar from './Components/Navbar';
-import Footer from './Components/Footer'; 
-import Home from './Pages/Home';
-import Recipes from './Pages/Recipes';
-import Favorites from './Pages/Favorites';
-import Detail from './Pages/Detail';
-import Profile from './Pages/Profile';
-import Login from './Pages/Login';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import MainLayout from './layout/MainLayout';
+import Home from './pages/Home';
+import Recipes from './pages/Recipes';
+import RecipeDetail from './pages/RecipeDetail';
+import Favorites from './pages/Favorites';
+import Login from './pages/Login';
+import Profile from './pages/Profile';
+import MyComments from './pages/MyComments';
+import './App.css';
 
-const Layout = ({ children }) => {
-  const location = useLocation();
-  const isHomePage = location.pathname === '/';
-  const isLoginPage = location.pathname === '/login';
-  const showNavAndFooter = !isHomePage && !isLoginPage;
-
+function App() {
   return (
-    <>
-      {showNavAndFooter && <Navbar />}
-      <main className="min-h-screen bg-black text-white">
-        {children}
-      </main>
-      {showNavAndFooter && <Footer />}
-    </>
-  );
-};
-
-export default function App() {
-  return (
-    <RecipeProvider>
-      <Router>
-        <Layout>
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/recipes" element={<Recipes />} />
-            <Route path="/recipe/:id" element={<Detail />} />
-            <Route path="/favorites" element={<Favorites />} />
-            <Route path="/profile" element={<Profile />} />
-            <Route path="*" element={<Navigate to="/" />} />
-          </Routes>
-        </Layout>
-      </Router>
-    </RecipeProvider>
+    <Router>
+      {/* MainLayout sudah bungkus AuthProvider, FavoriteProvider, InteractionProvider + Navbar + footer */}
+      <MainLayout>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/recipes" element={<Recipes />} />
+          <Route path="/recipe/:id" element={<RecipeDetail />} />
+          <Route path="/favorites" element={<Favorites />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/my-comments" element={<MyComments />} />
+        </Routes>
+      </MainLayout>
+    </Router>
   );
 }
+
+export default App;

@@ -1,191 +1,307 @@
-import { useContext, useState, useMemo, useEffect } from 'react';
-import { RecipeContext } from '../Context/RecipeContext';
-import RecipeCard from '../Components/RecipeCard';
-import Pagination from '../Components/Pagination'; 
-import { Search, SearchX, SlidersHorizontal, ChevronDown, RefreshCcw } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { Lock, LogIn } from 'lucide-react';
+import RecipeCard from '../components/RecipeCard';
+import { api } from '../service/Api';
+import { useAuth } from '../context/useAuth';
 
-export default function Recipes() {
-  const { recipes } = useContext(RecipeContext);
-  const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState("All");
-  const [selectedCategory, setSelectedCategory] = useState("All");
+const PAGE_SIZE = 12;
+
+const Recipes = () => {
+  const { isLoggedIn } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const searchQuery = searchParams.get('search') || '';
+  const selectedCategory = searchParams.get('category') || '';
+  const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
+
+  // allMeals = daftar lengkap hasil filter saat ini (belum di-slice per halaman)
+  const [allMeals, setAllMeals] = useState([]);
+  const [pageMeals, setPageMeals] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState([]);
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 8;
-  const [showFilter, setShowFilter] = useState(false);
 
   useEffect(() => {
-    fetch('https://www.themealdb.com/api/json/v1/1/list.php?c=list')
-      .then(res => res.json())
-      .then(data => {
-        setCategories(data.meals?.slice(0, 6) || []);
-      });
-  }, []);
+    if (!isLoggedIn) {
+      navigate('/login');
+    }
+  }, [isLoggedIn, navigate]);
 
-  // LOGIKA UTAMA: Search, Filter, dan Sorting
-  const filteredAndSorted = useMemo(() => {
-    if (!recipes) return [];
-    return recipes
-      .filter(r => {
-        const matchSearch = r.strMeal.toLowerCase().includes(search.toLowerCase());
-        const matchCategory = selectedCategory === "All" || r.strCategory === selectedCategory;
-        return matchSearch && matchCategory;
-      })
-      .sort((a, b) => {
-        if (sortBy === "A-Z") return a.strMeal.localeCompare(b.strMeal);
-        if (sortBy === "Z-A") return b.strMeal.localeCompare(a.strMeal);
-        if (sortBy === "Popular") return b.idMeal - a.idMeal;
-        return 0;
-      });
-  }, [recipes, search, sortBy, selectedCategory]);
+  // Ambil daftar kategori sekali saja
+  useEffect(() => {
+    if (!isLoggedIn) return;
+    api.getCategories().then(setCategories);
+  }, [isLoggedIn]);
 
+  // Ambil daftar resep sesuai search/kategori — TIDAK acak, hasilnya stabil
+  // selama filter (search/kategori) sama, jadi refresh gak ganti-ganti isi.
+  useEffect(() => {
+    if (!isLoggedIn) return undefined;
+    let cancelled = false;
 
-  if (!recipes) return null;
+    const loadList = async () => {
+      setLoading(true);
+      try {
+        let mealsData = [];
+        if (searchQuery) {
+          mealsData = await api.searchMeals(searchQuery);
+        } else if (selectedCategory) {
+          mealsData = await api.getMealsByCategory(selectedCategory);
+        } else {
+          mealsData = await api.getMealsCatalog();
+        }
+        if (!cancelled) setAllMeals(mealsData);
+      } catch (error) {
+        console.error('Error loading data:', error);
+        if (!cancelled) setAllMeals([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
 
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const currentItems = filteredAndSorted.slice(indexOfLastItem - itemsPerPage, indexOfLastItem);
-  const totalPages = Math.ceil(filteredAndSorted.length / itemsPerPage);
+    loadList();
+    return () => { cancelled = true; };
+  }, [searchQuery, selectedCategory, isLoggedIn]);
+
+  const totalPages = Math.max(1, Math.ceil(allMeals.length / PAGE_SIZE));
+
+  // Kalau halaman di URL kelebihan (misal pindah kategori pas lagi di halaman 5),
+  // balikin ke halaman 1 — di-adjust langsung saat render, bukan lewat effect.
+  const [checkedFor, setCheckedFor] = useState(null);
+  const filterKey = `${searchQuery}|${selectedCategory}|${allMeals.length}`;
+  if (!loading && checkedFor !== filterKey) {
+    setCheckedFor(filterKey);
+    if (page > totalPages) {
+      const next = new URLSearchParams(searchParams);
+      next.set('page', '1');
+      setSearchParams(next, { replace: true });
+    }
+  }
+
+  // Ambil detail lengkap untuk resep di halaman aktif saja (biar hemat request)
+  const loadPageDetails = useCallback(async () => {
+    const slice = allMeals.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+    if (slice.length === 0) {
+      setPageMeals([]);
+      return;
+    }
+    // Katalog & pencarian sudah lengkap datanya, kategori belum (perlu getMealById)
+    const needsDetail = selectedCategory && !searchQuery;
+    if (!needsDetail) {
+      setPageMeals(slice);
+      return;
+    }
+    const detailed = await Promise.all(
+      slice.map((meal) => api.getMealById(meal.idMeal).catch(() => null))
+    );
+    setPageMeals(detailed.filter(Boolean));
+  }, [allMeals, page, selectedCategory, searchQuery]);
+
+  useEffect(() => {
+    loadPageDetails();
+  }, [loadPageDetails]);
+
+  const goToPage = (p) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('page', String(p));
+    setSearchParams(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCategoryChange = (category) => {
+    const next = new URLSearchParams(searchParams);
+    if (category) {
+      next.set('category', category);
+    } else {
+      next.delete('category');
+    }
+    next.delete('page');
+    setSearchParams(next);
+  };
+
+  const handleReload = () => {
+    // Muat ulang daftar dari awal (bukan random) — trigger via key filter yang sama
+    const next = new URLSearchParams(searchParams);
+    next.delete('page');
+    setSearchParams(next);
+  };
+
+  // Bikin daftar nomor halaman yang ditampilkan (maks 5 tombol angka)
+  const pageNumbers = () => {
+    const nums = [];
+    const start = Math.max(1, page - 2);
+    const end = Math.min(totalPages, start + 4);
+    for (let p = start; p <= end; p++) nums.push(p);
+    return nums;
+  };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="max-w-md mx-auto text-center py-20">
+        <Lock className="w-12 h-12 text-stone-300 mx-auto mb-4" />
+        <h2 className="text-xl font-semibold text-stone-800 mb-2">Khusus Member</h2>
+        <p className="text-stone-500 mb-6">Login dulu untuk menjelajahi semua resep.</p>
+        <Link
+          to="/login"
+          className="inline-flex items-center gap-2 px-6 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-medium rounded-full transition-colors"
+        >
+          <LogIn className="w-4 h-4" /> Masuk Sekarang
+        </Link>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen relative bg-black overflow-hidden font-sans">
-      
-      <div className="fixed inset-0 z-0">
-        <img 
-          src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?q=80&w=2070&auto=format&fit=crop" 
-          className="w-full h-full object-cover blur-[5px] opacity-60" 
-          alt="bg-food" 
-        />
-        <div className="absolute inset-0 bg-linear-to-b from-black/70 via-black/20 to-black"></div> 
+    <div>
+      {/* Header */}
+      <div className="mb-8">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-800 mb-2">
+              {searchQuery 
+                ? `Hasil pencarian: "${searchQuery}"` 
+                : selectedCategory
+                ? `Resep ${selectedCategory}`
+                : 'Resep Masakan'
+              }
+            </h1>
+            <p className="text-gray-600">
+              {allMeals.length} resep ditemukan
+              {totalPages > 1 && ` · Halaman ${page} dari ${totalPages}`}
+            </p>
+          </div>
+
+          <button
+            onClick={handleReload}
+            className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-500 to-teal-400 text-white rounded-lg hover:shadow-lg transition-all"
+          >
+            🔄 Muat Ulang
+          </button>
+        </div>
+
+        {/* Categories */}
+        <div className="mb-6">
+          <label htmlFor="category-select" className="block font-semibold text-gray-700 mb-2">
+            Kategori
+          </label>
+          <div className="relative max-w-xs">
+            <select
+              id="category-select"
+              value={selectedCategory}
+              onChange={(e) => handleCategoryChange(e.target.value)}
+              className="w-full appearance-none px-4 py-2.5 pr-10 bg-white border border-gray-200 rounded-xl text-sm text-gray-700 font-medium focus:outline-none focus:ring-2 focus:ring-red-400/50 focus:border-red-400 cursor-pointer"
+            >
+              <option value="">Semua Kategori</option>
+              {categories.map((category) => (
+                <option key={category.strCategory} value={category.strCategory}>
+                  {category.strCategory}
+                </option>
+              ))}
+            </select>
+            <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400">
+              ▾
+            </span>
+          </div>
+        </div>
       </div>
 
-      <div className="relative z-10 max-w-7xl mx-auto pt-40 pb-20 px-6 md:px-10">
-        
-        <div className="flex flex-col md:flex-row justify-between items-center gap-8 mb-16">
-          <div className="text-center md:text-left">
-            <h1 className="text-white text-5xl md:text-6xl font-black uppercase tracking-tighter italic leading-none mb-2">
-              DISCOVERY
-            </h1>
-            <p className="text-emerald-500 text-[10px] font-black uppercase tracking-[0.4em]">Premium Recipes Hub</p>
-          </div>
-
-          <div className="relative w-full md:w-100">
-            <input 
-              type="text" 
-              value={search}
-              placeholder="Find your taste..." 
-              className="w-full bg-white/5 backdrop-blur-md border border-white/10 rounded-2xl py-5 px-8 text-sm font-bold text-white outline-none focus:border-emerald-500/50 transition-all shadow-2xl"
-              onChange={(e) => { 
-                setSearch(e.target.value); 
-                setCurrentPage(1); // RESET HALAMAN DISINI
-              }}
-            />
-            <Search className="absolute right-6 top-1/2 -translate-y-1/2 text-white/20" size={20} />
-          </div>
+      {/* Loading State */}
+      {loading ? (
+        <div className="flex flex-col items-center justify-center py-20">
+          <div className="w-16 h-16 border-4 border-red-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+          <p className="text-gray-600">Memuat resep...</p>
         </div>
-
-        <div className="relative mb-12">
-          <button 
-            onClick={() => setShowFilter(!showFilter)}
-            className="flex items-center gap-4 bg-white/5 border border-white/20 px-8 py-4 rounded-2xl hover:bg-white/10 transition-all backdrop-blur-xl shadow-lg"
+      ) : pageMeals.length === 0 ? (
+        <div className="text-center py-20">
+          <div className="text-6xl mb-4">🍽️</div>
+          <h3 className="text-2xl font-semibold text-gray-700 mb-2">
+            Tidak ada resep ditemukan
+          </h3>
+          <p className="text-gray-600 mb-6">
+            {searchQuery ? `Coba kata kunci lain` : `Coba pilih kategori lain`}
+          </p>
+          <button
+            onClick={handleReload}
+            className="bg-gradient-to-r from-red-500 to-orange-500 text-white font-semibold px-6 py-3 rounded-full"
           >
-            <SlidersHorizontal size={18} className="text-emerald-500" />
-            <span className="text-[12px] font-black uppercase tracking-widest text-white">
-              {selectedCategory === "All" && sortBy === "All" ? "Filter & Sort" : "Refined Discovery"}
-            </span>
-            <ChevronDown size={16} className={`transition-transform duration-300 ${showFilter ? 'rotate-180' : ''}`} />
+            Muat Ulang
           </button>
-
-          {showFilter && (
-            <div className="absolute mt-4 p-8 bg-black/40 backdrop-blur-[30px] border border-white/10 rounded-[2.5rem] shadow-2xl z-50 w-full max-w-xl">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
-                
-                <div>
-                  <p className="text-[10px] font-black uppercase text-emerald-500 mb-5 tracking-[0.2em]">Sort Order</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { l: "Default", v: "All" },
-                      { l: "A - Z", v: "A-Z" },
-                      { l: "Z - A", v: "Z-A" },
-                      { l: "Popular", v: "Popular" }
-                    ].map((item) => (
-                      <button
-                        key={item.v}
-                        onClick={() => { 
-                          setSortBy(item.v); 
-                          setCurrentPage(1); // RESET HALAMAN DISINI
-                          setShowFilter(false); 
-                        }}
-                        className={`py-3 rounded-xl text-[10px] font-black uppercase transition-all ${
-                          sortBy === item.v ? "bg-emerald-500 text-black" : "bg-white/5 text-white/40 border border-white/5"
-                        }`}
-                      >
-                        {item.l}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <p className="text-[10px] font-black uppercase text-emerald-500 mb-5 tracking-[0.2em]">Categories</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button 
-                      onClick={() => { 
-                        setSelectedCategory("All"); 
-                        setCurrentPage(1); // RESET HALAMAN DISINI
-                        setShowFilter(false); 
-                      }}
-                      className={`py-3 rounded-xl text-[10px] font-black uppercase ${selectedCategory === "All" ? "bg-emerald-500 text-black" : "bg-white/5 text-white/40"}`}
-                    >
-                      All
-                    </button>
-                    {categories.map((cat, i) => (
-                      <button 
-                        key={i}
-                        onClick={() => { 
-                          setSelectedCategory(cat.strCategory); 
-                          setCurrentPage(1); // RESET HALAMAN DISINI
-                          setShowFilter(false); 
-                        }}
-                        className={`py-3 rounded-xl text-[10px] font-black uppercase ${
-                          selectedCategory === cat.strCategory ? "bg-emerald-500 text-black" : "bg-white/5 text-white/40"
-                        }`}
-                      >
-                        {cat.strCategory}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          )}
         </div>
-
-        {filteredAndSorted.length === 0 ? (
-          <div className="mt-20 py-32 flex flex-col items-center justify-center text-center bg-white/5 backdrop-blur-sm rounded-[3rem] border border-dashed border-white/10">
-            <SearchX size={80} className="text-white/10 mb-6" />
-            <h2 className="text-white/40 text-sm font-black uppercase tracking-[0.4em]">Recipe Not Found</h2>
-            <button 
-              onClick={() => { setSearch(""); setSelectedCategory("All"); setSortBy("All"); setCurrentPage(1); }}
-              className="mt-8 flex items-center gap-2 text-emerald-500 text-[10px] font-black uppercase border border-emerald-500/20 px-6 py-3 rounded-full"
-            >
-              <RefreshCcw size={14} /> Reset
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
-            {currentItems.map((item) => (
-              <RecipeCard key={item.idMeal} recipe={item} />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+            {pageMeals.map(meal => (
+              <RecipeCard key={meal.idMeal} meal={meal} />
             ))}
           </div>
-        )}
 
-        {totalPages > 1 && (
-          <div className="mt-24">
-            <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} />
-          </div>
-        )}
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-2 mt-10">
+              <button
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1}
+                className="px-3 py-2 rounded-lg text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                ← Sebelumnya
+              </button>
+
+              {pageNumbers()[0] > 1 && (
+                <>
+                  <button
+                    onClick={() => goToPage(1)}
+                    className="w-9 h-9 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                  >
+                    1
+                  </button>
+                  <span className="text-gray-400 px-1">…</span>
+                </>
+              )}
+
+              {pageNumbers().map((p) => (
+                <button
+                  key={p}
+                  onClick={() => goToPage(p)}
+                  className={`w-9 h-9 rounded-lg text-sm font-medium transition-colors ${
+                    p === page
+                      ? 'bg-red-500 text-white'
+                      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+
+              {pageNumbers()[pageNumbers().length - 1] < totalPages && (
+                <>
+                  <span className="text-gray-400 px-1">…</span>
+                  <button
+                    onClick={() => goToPage(totalPages)}
+                    className="w-9 h-9 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                  >
+                    {totalPages}
+                  </button>
+                </>
+              )}
+
+              <button
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= totalPages}
+                className="px-3 py-2 rounded-lg text-sm font-medium text-gray-600 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                Selanjutnya →
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* API Info */}
+      <div className="mt-12 pt-8 border-t border-gray-200 text-center text-gray-500 text-sm">
+        <p>🍳 Resep Masak Simple Dan Lezat</p>
       </div>
     </div>
   );
-}
+};
+
+export default Recipes;

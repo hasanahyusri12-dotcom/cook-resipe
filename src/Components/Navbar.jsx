@@ -1,56 +1,146 @@
-import React from "react";
-import { Link, useLocation } from "react-router-dom";
-import { User, UtensilsCrossed, Home, BookOpen, Bookmark } from "lucide-react";
+import { useState, useRef, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import {
+  Home,
+  BookOpen,
+  Heart,
+  MessageCircle,
+  User,
+  LogIn,
+  LogOut,
+  ChevronDown,
+} from 'lucide-react';
+import { useAuth } from '../context/useAuth';
 
-export default function Navbar() {
+const Navbar = () => {
+  const { user, isLoggedIn, logout } = useAuth();
+  const navigate = useNavigate();
   const location = useLocation();
-  const isLogin = localStorage.getItem("isLogin") === "true";
+  const [open, setOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
-  const navLinks = [
-    { name: "RUMAH", path: "/", icon: <Home size={22} /> },
-    { name: "MENU", path: "/recipes", icon: <BookOpen size={22} /> },
-    { name: "FAVORIT", path: "/favorites", icon: <Bookmark size={22} /> }, 
-  ];
+  // Tutup dropdown kalau klik di luar
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleLogout = () => {
+    setOpen(false);
+    logout();
+    navigate('/');
+  };
+
+  const isActive = (path) => location.pathname === path;
+
+  const linkClass = (path) =>
+    `flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+      isActive(path)
+        ? 'text-orange-600 bg-orange-50'
+        : 'text-stone-600 hover:text-orange-600 hover:bg-stone-50'
+    }`;
 
   return (
-    <nav className="fixed top-0 left-0 right-0 z-50 bg-black/80 backdrop-blur-2xl border-b border-white/10 px-8 py-6">
-      <div className="max-w-7xl mx-auto flex items-center justify-between">
-        {/* LOGO UTAMA */}
-        <Link to="/" className="flex items-center gap-3 group">
-          <div className="w-12 h-12 bg-emerald-500 rounded-2xl flex items-center justify-center rotate-3 group-hover:rotate-12 transition-all duration-300 shadow-[0_0_30px_rgba(16,185,129,0.5)]">
-            <UtensilsCrossed size={26} className="text-black" />
-          </div>
-          <span className="text-white font-black italic text-3xl tracking-tighter uppercase ml-2">RESEP Y&H</span>
+    <nav className="bg-white border-b border-stone-100 sticky top-0 z-50">
+      <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between">
+        {/* Logo */}
+        <Link
+          to="/"
+          className="text-xl font-bold text-orange-500 tracking-tight hover:text-orange-600 transition-colors"
+        >
+          CookRecipe
         </Link>
 
-        {/* MENU TENGAH DENGAN FONT BESAR & IKON */}
-        <div className="hidden md:flex items-center gap-12">
-          {navLinks.map((link) => (
-            <Link
-              key={link.name}
-              to={link.path}
-              className={`flex items-center gap-3 text-[16px] font-black tracking-[0.2em] transition-all duration-300 hover:text-emerald-500 hover:scale-105 ${
-                location.pathname === link.path ? "text-emerald-500 underline  decoration-4" : "text-white/60"
-              }`}
-            >
-              {/* Ikon Menu */}
-              <span className={location.pathname === link.path ? "text-emerald-500 shadow-emerald-500/50 drop-shadow-lg" : "text-white/40"}>{link.icon}</span>
-              {link.name}
-            </Link>
-          ))}
-        </div>
-
-        {/* IKON PROFIL BULAT (PENGGANTI TOMBOL SIGN IN) */}
-        <div className="flex items-center">
-          <Link
-            to="/profile"
-            className={`w-16 h-16 rounded-full flex items-center justify-center transition-all duration-500 border-4 
-              ${isLogin ? "bg-emerald-500 border-emerald-400 shadow-[0_0_40px_rgba(16,185,129,0.4)]" : "bg-white/5 border-white/10 hover:border-emerald-500"}`}
-          >
-            <User size={32} className={isLogin ? "text-black" : "text-white/40"} />
+        {/* Menu */}
+        <div className="flex items-center gap-1">
+          <Link to="/" className={linkClass('/')}>
+            <Home size={17} />
+            <span>Home</span>
           </Link>
+
+          <Link to="/recipes" className={linkClass('/recipes')}>
+            <BookOpen size={17} />
+            <span>Recipes</span>
+          </Link>
+
+          {isLoggedIn ? (
+            <div className="relative ml-1" ref={dropdownRef}>
+              <button
+                onClick={() => setOpen((prev) => !prev)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                  open || ['/profile', '/favorites', '/my-comments'].includes(location.pathname)
+                    ? 'text-orange-600 bg-orange-50'
+                    : 'text-stone-600 hover:text-orange-600 hover:bg-stone-50'
+                }`}
+              >
+                <User size={17} />
+                <span className="max-w-[100px] truncate">{user?.name || 'Profile'}</span>
+                <ChevronDown
+                  size={15}
+                  className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {/* Dropdown */}
+              {open && (
+                <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-xl border border-stone-100 shadow-lg py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150">
+                  <Link
+                    to="/favorites"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-stone-600 hover:bg-stone-50 hover:text-orange-600 transition-colors"
+                  >
+                    <Heart size={16} />
+                    Favorites
+                  </Link>
+
+                  <Link
+                    to="/my-comments"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-stone-600 hover:bg-stone-50 hover:text-orange-600 transition-colors"
+                  >
+                    <MessageCircle size={16} />
+                    My Comments
+                  </Link>
+
+                  <Link
+                    to="/profile"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2.5 text-sm text-stone-600 hover:bg-stone-50 hover:text-orange-600 transition-colors"
+                  >
+                    <User size={16} />
+                    Profile
+                  </Link>
+
+                  <div className="my-1.5 border-t border-stone-100" />
+
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-red-500 hover:bg-red-50 transition-colors"
+                  >
+                    <LogOut size={16} />
+                    Logout
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <Link
+              to="/login"
+              className="flex items-center gap-1.5 ml-1 px-3.5 py-1.5 rounded-lg text-sm font-medium bg-orange-500 text-white hover:bg-orange-600 transition-colors"
+            >
+              <LogIn size={17} />
+              <span>Login</span>
+            </Link>
+          )}
         </div>
       </div>
     </nav>
   );
-}
+};
+
+export default Navbar;
