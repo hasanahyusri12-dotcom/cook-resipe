@@ -1,4 +1,3 @@
-// src/pages/Favorites.jsx
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, Trash2, BookOpen } from 'lucide-react';
