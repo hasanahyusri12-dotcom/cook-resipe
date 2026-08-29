@@ -1,14 +1,15 @@
-// src/App.jsx
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import MainLayout from './layout/MainLayout';
-import Login from './Pages/Login';
-import Profile from './Pages/Profile';
-import Home from './Pages/Home';
-import Recipes from './Pages/Recipes';
-import RecipeDetail from './Pages/RecipeDetail';
-import Favorites from './Pages/Favorites';
-import MyComments from './Pages/MyComments';
+
+import Login from './pages/Login';
+import Profile from './pages/Profile';
+import Home from './pages/Home';
+import Recipes from './pages/Recipes';
+import RecipeDetail from './pages/RecipeDetail';
+import Favorites from './pages/Favorites';
+import MyComments from './pages/MyComments';
+
 import './App.css';
 
 function App() {
